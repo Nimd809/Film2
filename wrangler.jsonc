@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "film2media-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-30",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "F2M_BASE_URL": "https://www.myf2ms.top",
+    "F2M_MIRRORS": "https://www.myf2m.info,https://www.myf2ms.top",
+    "SEARCH_SORT": "modified_at:desc"
+  }
+}
