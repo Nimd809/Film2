@@ -83,24 +83,57 @@ async function search(query: string, env: Env): Promise<MediaItem[]> {
   }
   throw new Error(lastError instanceof Error ? lastError.message : "No results returned by Film2Media");
 }
-function parsePost(html: string, url: string) {
-  const title = strip(html.match(/property=["']og:title["']\s+content=["']([^"']+)/i)?.[1] || html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || new URL(url).pathname.split("/").filter(Boolean).pop() || "Film");
-  const poster = absolute(html.match(/property=["']og:image["']\s+content=["']([^"']+)/i)?.[1] || "", url);
-  const rating = html.match(/<strong[^>]*>([\d.]+)<\/strong>\s*\/\s*10/i)?.[1] || "";
-  const imdb = html.match(/imdb\.com\/title\/(tt\d+)/i)?.[1] || "";
-  const links: EpisodeLink[] = [];
-  const mediaRe = /https?:\/\/[^\s"'<>]+?\.(?:mkv|mp4|avi|m4v|webm|m3u8)(?:\?[^\s"'<>]*)?/gi;
-  for (const match of html.matchAll(mediaRe)) {
-    const raw = decode(match[0]).replace(/&amp;/g, "&");
-    if (links.some(x => x.url === raw)) continue;
-    const before = html.slice(Math.max(0, (match.index || 0) - 1200), match.index || 0);
-    const season = raw.match(/[._\- ]S(\d{1,2})[._\- ]?E(\d{1,3})/i) || raw.match(/[._\- ](\d{1,2})x(\d{1,3})/i);
-    const quality = before.match(/کیفیت\s*:<\/span>\s*<span[^>]*>([^<]+)/i)?.[1] || raw.match(/(2160p|1080p|720p|480p)/i)?.[1] || "";
-    const version = /dubbed|farsi[._ -]?dub|دوبله/i.test(raw + before) ? "دوبله" : /sub|زیرنویس/i.test(raw + before) ? "زیرنویس" : "نامشخص";
-    links.push({ url: raw, filename: decode(raw.split("/").pop()?.split("?")[0] || raw), season: season ? Number(season[1]) : undefined, episode: season ? Number(season[2]) : undefined, quality: strip(quality), version });
+function parsePost(html:string,url:string){
+  const title=strip(html.match(/property=["']og:title["']\\s+content=["']([^"']+)/i)?.[1]||html.match(/<h1[^>]*>([\\s\\S]*?)<\\/h1>/i)?.[1]||new URL(url).pathname.split("/").filter(Boolean).pop()||"Film");
+  const poster=absolute(html.match(/property=["']og:image["']\\s+content=["']([^"']+)/i)?.[1]||"",url);
+  const rating=html.match(/<strong[^>]*>([\\d.]+)<\\/strong>\\s*\\/\\s*10/i)?.[1]||"";
+  const imdb=html.match(/imdb\\.com\\/title\\/(tt\\d+)/i)?.[1]||"";
+  const links:EpisodeLink[]=[];
+  let trailer="";
+  const addVersionLinks=(chunk:string,versionTitle:string,seasonNo?:number)=>{
+    const versions=[...chunk.matchAll(/<div class="download-list ([^" ]*)"><p class="title"><span>([^<]+)<\\/span>/gi)];
+    for(let vi=0;vi<versions.length;vi++){
+      const vm=versions[vi],from=(vm.index||0)+vm[0].length,to=versions[vi+1]?.index??chunk.length;
+      const vchunk=chunk.slice(from,to);
+      const label=strip(vm[2]||versionTitle||"");
+      const lis=[...vchunk.matchAll(/<li[^>]*>([\\s\\S]*?)<\\/li>/gi)];
+      for(const lm of lis){
+        const li=lm[1];
+        const quality=strip(li.match(/کیفیت\\s*:<\\/span>\\s*<span[^>]*>([^<]+?)<\\/span>/i)?.[1]||"");
+        const encoder=strip(li.match(/انکودر\\s*:<\\/span>\\s*([^<]+?)\\s*</i)?.[1]||"");
+        const candidates=[...li.matchAll(/<a\\s+href=["'](https?:\\/\\/[^"']+?\\.(?:mkv|mp4|avi|mka|m4v|webm|m3u8)(?:\\?[^"']*)?)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+        if(!candidates.length){
+          for(const m of li.matchAll(/https?:\\/\\/[^\\s"'<>]+?\\.(?:mkv|mp4|avi|mka|m4v|webm|m3u8)(?:\\?[^\\s"'<>]*)?/gi)) candidates.push([m[0],m[0], ""] as unknown as RegExpMatchArray);
+        }
+        for(const am of candidates){
+          const mediaUrl=decode(am[1]||am[0]);
+          if(/trailer/i.test(mediaUrl)){trailer=trailer||mediaUrl;continue}
+          if(links.some(x=>x.url===mediaUrl))continue;
+          const filename=decode(mediaUrl.split("/").pop()?.split("?")[0]||mediaUrl);
+          const se=mediaUrl.match(/[._\\- ]S(\\d{1,2})[._\\- ]?E(\\d{1,3})/i)||mediaUrl.match(/[._\\- ](\\d{1,2})x(\\d{1,3})/i);
+          const episodeLabel=strip(am[2]||"").match(/قسمت\\s*(\\d+)/)?.[1];
+          links.push({url:mediaUrl,filename,season:se?Number(se[1]):seasonNo,episode:se?Number(se[2]):(episodeLabel?Number(episodeLabel):undefined),quality:quality||encoder||"",version:label||versionTitle||"نامشخص"});
+        }
+      }
+    }
+  };
+  const seasonChunks=[...html.matchAll(/<div class="download-season[\\s\\S]*?(?=<div class="download-season|$)/gi)];
+  for(let i=0;i<seasonChunks.length;i++){
+    const chunk=seasonChunks[i][0];
+    const titleMatch=chunk.match(/aria-controls=["'][^"']*["'][^>]*>\\s*([^<]+)/i);
+    addVersionLinks(chunk,strip(titleMatch?.[1]||""),i+1);
   }
-  const seasons = [...html.matchAll(/<div\b[^>]*class=["'][^"']*download-season[^"']*["'][\s\S]*?(?=<div\b[^>]*class=["'][^"']*download-season|$)/gi)].map((m, i) => ({ title: strip(m[0].match(/aria-controls=["'][^"']+["'][^>]*>\s*([^<]+)/i)?.[1] || `فصل ${i + 1}`), links: links.filter(x => x.season === i + 1 || /season/i.test(x.filename)) }));
-  return { title, poster, rating, imdb, url, kind: /\/series\//.test(url) ? "series" : "movie", seasons, links };
+  if(!seasonChunks.length)addVersionLinks(html,"");
+  if(!links.length){
+    const re=/https?:\\/\\/[^\\s"'<>]+?\\.(?:mkv|mp4|avi|mka|m4v|webm|m3u8)(?:\\?[^\\s"'<>]*)?/gi;
+    for(const m of html.matchAll(re)){
+      const mediaUrl=decode(m[0]);if(/trailer/i.test(mediaUrl)){trailer=trailer||mediaUrl;continue}
+      if(!links.some(x=>x.url===mediaUrl))links.push({url:mediaUrl,filename:decode(mediaUrl.split("/").pop()?.split("?")[0]||mediaUrl),quality:mediaUrl.match(/(2160p|1080p|720p|480p)/i)?.[1]||"",version:/dubbed|farsi[._ -]?dub|دوبله/i.test(mediaUrl)?"دوبله":/sub|زیرنویس/i.test(mediaUrl)?"زیرنویس":"نامشخص"});
+    }
+  }
+  const seasons=[...new Set(links.map(x=>x.season).filter((x):x is number=>x!==undefined))].sort((a,b)=>a-b).map(n=>({number:n,links:links.filter(x=>x.season===n)}));
+  if(!trailer){const m=html.match(/https?:\\/\\/[^\\s"'<>]+?trailer[^\\s"'<>]*/i);if(m)trailer=decode(m[0])}
+  return{title,poster,rating,imdb,url,kind:seasonChunks.length||/\\/series\\//.test(url)?"series":"movie",seasons,trailer,links};
 }
 async function postDetails(url: string, env: Env) {
   const allowed = allowedHosts(env);
