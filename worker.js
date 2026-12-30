@@ -126,29 +126,15 @@ async function postDetails(value,env) {
   let last;
   const c=config(env);
   const candidates=[u.href,...c.mirrors.map(m=>{try{return new URL(u.pathname+u.search,m).href}catch{return ""}}).filter(Boolean)];
+  const profiles=[
+    candidate=>({"Referer":candidate,"Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}),
+    candidate=>({"Referer":new URL(candidate).origin+"/","Accept":"text/html,*/*;q=0.8"}),
+    candidate=>({"Accept":"text/html,*/*;q=0.8"})
+  ];
   for(const candidate of [...new Set(candidates)]){
-    const origin=new URL(candidate).origin;
-    const profiles=[
-      {
-        "Referer":candidate,
-        "Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Sec-Fetch-Dest":"document",
-        "Sec-Fetch-Mode":"navigate",
-        "Sec-Fetch-Site":"same-origin",
-        "Upgrade-Insecure-Requests":"1"
-      },
-      {
-        "Referer":origin+"/",
-        "Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Sec-Fetch-Dest":"document",
-        "Sec-Fetch-Mode":"navigate",
-        "Sec-Fetch-Site":"same-origin",
-        "Upgrade-Insecure-Requests":"1"
-      }
-    ];
-    for(const headers of profiles){
+    for(const makeHeaders of profiles){
       try{
-        const r=await requestSite(candidate,{headers});
+        const r=await requestSite(candidate,{headers:makeHeaders(candidate)});
         if(!r.ok){
           let detail="";
           try{detail=(await r.text()).replace(/<[^>]*>/g," ").replace(/\\s+/g," ").trim().slice(0,240)}catch{}
