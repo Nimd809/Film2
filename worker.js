@@ -127,14 +127,40 @@ async function postDetails(value,env) {
   const c=config(env);
   const candidates=[u.href,...c.mirrors.map(m=>{try{return new URL(u.pathname+u.search,m).href}catch{return ""}}).filter(Boolean)];
   for(const candidate of [...new Set(candidates)]){
-    try{
-      const r=await requestSite(candidate,{headers:{Referer:c.base+"/",Origin:c.base}});
-      if(!r.ok){last=new Error("HTTP "+r.status);continue}
-      const final=new URL(r.url||candidate);
-      if(final.protocol!=="https:" || !allowed(env).has(final.hostname.toLowerCase())) throw new Error("سایت به دامنه‌ای خارج از فهرست آینه‌های تنظیم‌شده منتقل شد: "+final.hostname);
-      const html=await r.text();
-      return parsePost(html,final.href);
-    }catch(e){last=e}
+    const origin=new URL(candidate).origin;
+    const profiles=[
+      {
+        "Referer":candidate,
+        "Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Sec-Fetch-Dest":"document",
+        "Sec-Fetch-Mode":"navigate",
+        "Sec-Fetch-Site":"same-origin",
+        "Upgrade-Insecure-Requests":"1"
+      },
+      {
+        "Referer":origin+"/",
+        "Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Sec-Fetch-Dest":"document",
+        "Sec-Fetch-Mode":"navigate",
+        "Sec-Fetch-Site":"same-origin",
+        "Upgrade-Insecure-Requests":"1"
+      }
+    ];
+    for(const headers of profiles){
+      try{
+        const r=await requestSite(candidate,{headers});
+        if(!r.ok){
+          let detail="";
+          try{detail=(await r.text()).replace(/<[^>]*>/g," ").replace(/\\s+/g," ").trim().slice(0,240)}catch{}
+          last=new Error("HTTP "+r.status+(detail?" — "+detail:""));
+          continue;
+        }
+        const final=new URL(r.url||candidate);
+        if(final.protocol!=="https:" || !allowed(env).has(final.hostname.toLowerCase())) throw new Error("سایت به دامنه‌ای خارج از فهرست آینه‌های تنظیم‌شده منتقل شد: "+final.hostname);
+        const html=await r.text();
+        return parsePost(html,final.href);
+      }catch(e){last=e}
+    }
   }
   throw new Error("دریافت صفحه فیلم ناموفق بود: "+(last?.message||"خطای ناشناخته"));
 }
